@@ -1,0 +1,405 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ShopVision | AI Grocery Scanner</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #f3f6f4;
+      color: #183329;
+    }
+
+    header {
+      background: #173f32;
+      color: white;
+      padding: 24px 7%;
+    }
+
+    header h1 { margin: 0 0 7px; font-size: 30px; }
+    header p { margin: 0; color: #d9e9df; }
+
+    main {
+      max-width: 1050px;
+      margin: 30px auto;
+      padding: 0 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 22px;
+      align-items: start;
+    }
+
+    section {
+      background: white;
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 4px 18px #18332910;
+    }
+
+    h2 { margin-top: 0; font-size: 21px; }
+
+    video, #preview {
+      display: block;
+      width: 100%;
+      max-height: 350px;
+      object-fit: contain;
+      background: #101815;
+      border-radius: 12px;
+      margin: 14px 0;
+    }
+
+    #preview { background: #eef2ef; }
+
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 12px 15px;
+      margin: 5px 4px 5px 0;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      background: #176b4b;
+      color: white;
+    }
+
+    button.secondary { background: #e4eee8; color: #183329; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+
+    input[type="file"] {
+      max-width: 100%;
+      margin: 12px 0;
+    }
+
+    .muted { color: #68776f; font-size: 13px; line-height: 1.5; }
+    #status { min-height: 20px; font-size: 14px; color: #176b4b; }
+
+    .result {
+      margin-top: 18px;
+      padding: 15px;
+      background: #f0f7f2;
+      border-radius: 12px;
+    }
+
+    .product-name { font-size: 25px; font-weight: 700; margin: 8px 0; }
+    .price { font-size: 19px; font-weight: 700; }
+    .cart-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 0;
+      border-bottom: 1px solid #e5eae6;
+    }
+
+    .total { font-size: 24px; font-weight: 700; margin-top: 18px; }
+    footer { text-align: center; padding: 20px; color: #68776f; font-size: 12px; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>ShopVision</h1>
+    <p>AI-powered grocery recognition and smart billing</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>📷 Live Grocery Scanner</h2>
+      <p class="muted">Allow camera access, point your camera at one grocery item, then scan.</p>
+
+      <video id="camera" autoplay playsinline muted hidden></video>
+      <canvas id="canvas" hidden></canvas>
+      <img id="preview" alt="Captured grocery image" hidden>
+
+      <button id="startCamera">Start Camera</button>
+      <button id="scanCamera" disabled>Scan Object</button>
+      <button id="stopCamera" class="secondary" disabled>Stop Camera</button>
+
+      <p id="status" role="status">Camera is off.</p>
+
+      <hr style="border:0;border-top:1px solid #e5eae6;margin:22px 0;">
+
+      <h2>Or Upload an Image</h2>
+      <input id="imageFile" type="file" accept="image/jpeg,image/png,image/webp">
+      <button id="scanUpload" class="secondary">Recognize Image</button>
+
+      <div id="result" class="result" hidden>
+        <div class="muted">AI prediction</div>
+        <div id="productName" class="product-name"></div>
+        <p id="confidence"></p>
+        <p id="unitPrice" class="price"></p>
+        <p id="warning" class="muted"></p>
+        <button id="addToBill">Add to Bill</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>🛒 Smart Billing</h2>
+      <p class="muted">Scan each item and add it to your bill. Prices are sample values in INR.</p>
+      <div id="cart"><p class="muted">Your cart is empty.</p></div>
+      <div id="total" class="total">Total: ₹0.00</div>
+      <button id="calculateBill">Calculate Final Bill</button>
+      <button id="clearCart" class="secondary">Clear Cart</button>
+      <div id="billStatus" class="muted" role="status"></div>
+    </section>
+  </main>
+
+  <footer>
+    ShopVision AI · Prototype · Predictions depend on the trained categories and image quality.
+  </footer>
+
+  <script>
+    const camera = document.getElementById("camera");
+    const canvas = document.getElementById("canvas");
+    const preview = document.getElementById("preview");
+    const statusText = document.getElementById("status");
+    const resultBox = document.getElementById("result");
+
+    let stream = null;
+    let currentProduct = null;
+    let cart = [];
+
+    const startButton = document.getElementById("startCamera");
+    const scanButton = document.getElementById("scanCamera");
+    const stopButton = document.getElementById("stopCamera");
+    const uploadButton = document.getElementById("scanUpload");
+
+    async function startCamera() {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Camera access is unavailable. Open this app through http://127.0.0.1:8000 in a supported browser.");
+        }
+
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        });
+
+        camera.srcObject = stream;
+        await camera.play();
+        camera.hidden = false;
+        preview.hidden = true;
+
+        startButton.disabled = true;
+        scanButton.disabled = false;
+        stopButton.disabled = false;
+        statusText.textContent = "Camera ready. Center one grocery item in the frame.";
+      } catch (error) {
+        statusText.textContent =
+          "Could not start camera: " + error.message +
+          " Check browser camera permissions and close other apps using the camera.";
+      }
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+
+      camera.srcObject = null;
+      camera.hidden = true;
+      startButton.disabled = false;
+      scanButton.disabled = true;
+      stopButton.disabled = true;
+      statusText.textContent = "Camera is off.";
+    }
+
+    function captureFrame() {
+      if (!camera.videoWidth || !camera.videoHeight) {
+        throw new Error("Camera is not ready yet. Wait a moment and try again.");
+      }
+
+      canvas.width = camera.videoWidth;
+      canvas.height = camera.videoHeight;
+
+      const context = canvas.getContext("2d");
+      context.drawImage(camera, 0, 0, canvas.width, canvas.height);
+
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => {
+          if (blob) resolve(blob);
+          else reject(new Error("Could not capture camera frame."));
+        }, "image/jpeg", 0.92);
+      });
+    }
+
+    async function recognizeImage(file) {
+      currentProduct = null;
+      resultBox.hidden = true;
+      statusText.textContent = "Analyzing image with the AI model...";
+
+      const formData = new FormData();
+      formData.append("file", file, file.name || "camera-scan.jpg");
+
+      try {
+        const response = await fetch("/predict", {
+          method: "POST",
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || "Recognition failed.");
+        }
+
+        currentProduct = data;
+        document.getElementById("productName").textContent = data.product;
+        document.getElementById("confidence").textContent =
+          "Model confidence: " + data.confidence + "%";
+        document.getElementById("unitPrice").textContent =
+          "Sample price: ₹" + Number(data.unit_price_inr).toFixed(2);
+
+        const warning = document.getElementById("warning");
+        const addButton = document.getElementById("addToBill");
+
+        if (data.confidence < 60) {
+          warning.textContent =
+            "Low-confidence prediction. Check the item before adding it to the bill.";
+        } else {
+          warning.textContent =
+            "Verify that the predicted product matches the item you scanned.";
+        }
+
+        addButton.hidden = !data.billing_ready;
+        resultBox.hidden = false;
+        statusText.textContent = "Recognition complete.";
+      } catch (error) {
+        statusText.textContent = "Error: " + error.message;
+      }
+    }
+
+    startButton.addEventListener("click", startCamera);
+    stopButton.addEventListener("click", stopCamera);
+
+    scanButton.addEventListener("click", async () => {
+      scanButton.disabled = true;
+      try {
+        const blob = await captureFrame();
+        preview.src = URL.createObjectURL(blob);
+        preview.hidden = false;
+        await recognizeImage(new File([blob], "camera-scan.jpg", {
+          type: "image/jpeg"
+        }));
+      } catch (error) {
+        statusText.textContent = error.message;
+      } finally {
+        scanButton.disabled = !stream;
+      }
+    });
+
+    uploadButton.addEventListener("click", async () => {
+      const file = document.getElementById("imageFile").files[0];
+      if (!file) {
+        statusText.textContent = "Choose an image first.";
+        return;
+      }
+      await recognizeImage(file);
+    });
+
+    document.getElementById("addToBill").addEventListener("click", () => {
+      if (!currentProduct || !currentProduct.billing_ready) return;
+
+      const existing = cart.find(
+        item => item.product === currentProduct.product
+      );
+
+      if (existing) existing.quantity += 1;
+      else cart.push({ product: currentProduct.product, quantity: 1 });
+
+      renderCart();
+      document.getElementById("billStatus").textContent =
+        currentProduct.product + " added to the bill.";
+    });
+
+    function renderCart() {
+      const cartDiv = document.getElementById("cart");
+      cartDiv.replaceChildren();
+
+      if (!cart.length) {
+        cartDiv.textContent = "Your cart is empty.";
+        cartDiv.className = "muted";
+        document.getElementById("total").textContent = "Total: ₹0.00";
+        return;
+      }
+
+      cartDiv.className = "";
+      cart.forEach(item => {
+        const row = document.createElement("div");
+        row.className = "cart-item";
+
+        const name = document.createElement("span");
+        name.textContent = item.product + " × " + item.quantity;
+
+        const controls = document.createElement("span");
+        const minus = document.createElement("button");
+        minus.textContent = "−";
+        minus.className = "secondary";
+        minus.setAttribute("aria-label", "Remove one " + item.product);
+        minus.addEventListener("click", () => {
+          item.quantity -= 1;
+          if (item.quantity <= 0) {
+            cart = cart.filter(entry => entry !== item);
+          }
+          renderCart();
+        });
+
+        const plus = document.createElement("button");
+        plus.textContent = "+";
+        plus.className = "secondary";
+        plus.setAttribute("aria-label", "Add one " + item.product);
+        plus.addEventListener("click", () => {
+          if (item.quantity < 100) item.quantity += 1;
+          renderCart();
+        });
+
+        controls.append(minus, plus);
+        row.append(name, controls);
+        cartDiv.append(row);
+      });
+    }
+
+    document.getElementById("calculateBill").addEventListener("click", async () => {
+      if (!cart.length) {
+        document.getElementById("billStatus").textContent =
+          "Scan and add at least one item first.";
+        return;
+      }
+
+      try {
+        const response = await fetch("/bill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cart)
+        });
+
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not calculate bill.");
+
+        document.getElementById("total").textContent =
+          "Total: ₹" + Number(data.total_inr).toFixed(2);
+
+        document.getElementById("billStatus").textContent =
+          "Final bill calculated for " + data.items.length + " product type(s).";
+      } catch (error) {
+        document.getElementById("billStatus").textContent =
+          "Billing error: " + error.message;
+      }
+    });
+
+    document.getElementById("clearCart").addEventListener("click", () => {
+      cart = [];
+      renderCart();
+      document.getElementById("billStatus").textContent = "";
+    });
+
+    window.addEventListener("beforeunload", stopCamera);
+  </script>
+</body>
+</html>
